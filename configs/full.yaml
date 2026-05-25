@@ -1,0 +1,59 @@
+run_name: full
+seed: 7
+device: cuda
+torch_num_threads: 4
+datasets:
+  - eight_gaussians
+  - pinwheel
+  - checkerboard
+  - broken_rings
+  - banana
+  - funnel
+  - sine_mixture
+  - flower
+methods:
+  - ddpm
+  - score
+  - flow
+
+train:
+  steps: 10000
+  batch_size: 1024
+  lr: 0.0015
+  hidden_dim: 192
+  time_dim: 96
+  depth: 4
+  log_every: 500
+  x_fourier_features: 8
+  x_fourier_max_freq: 8.0
+  ema_decay: 0.999
+
+sample:
+  n: 8000
+
+snapshots:
+  enabled: true
+  every: 1000
+  n: 3000
+  make_gif: true
+  fps: 2
+
+ddpm:
+  timesteps: 160
+  beta_start: 0.0002
+  beta_end: 0.02
+  low_noise_fraction: 0.5
+  low_noise_power: 2.5
+  x0_loss_weight: 0.05
+
+score:
+  timesteps: 160
+  beta_start: 0.0002
+  beta_end: 0.02
+  low_noise_fraction: 0.5
+  low_noise_power: 2.5
+  x0_loss_weight: 0.05
+
+flow:
+  ode_steps: 160
+  ot_coupling: sliced

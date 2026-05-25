@@ -1,2 +1,86 @@
-# diffusion_toy_experiments
-Use 2D distributions to validate generative modeling methods
+# 2D Diffusion Toy Benchmarks
+
+This workspace contains a compact benchmark for comparing three generative methods
+on two-dimensional distributions:
+
+- DDPM with discrete VP noise prediction
+- Score-based diffusion with VP denoising score matching
+- Flow matching with a Gaussian base distribution
+
+The default configs include a few convergence helpers for these 2D problems:
+Fourier features on `x`, EMA sampling, low-noise oversampling for DDPM/score,
+and sliced minibatch OT coupling for flow matching.
+
+The default full config runs all available toy distributions on CUDA.
+
+## Environment
+
+The requested conda environment path is:
+
+```bash
+/home/xiaohu/miniconda3/envs/examples
+```
+
+Activate it with:
+
+```bash
+conda activate examples
+```
+
+## Run
+
+Full GPU run:
+
+```bash
+python scripts/run_experiments.py --config configs/full.yaml
+```
+
+Run in tmux with a live tqdm progress bar:
+
+```bash
+tmux new -s toy-full 'bash -lc "source /home/xiaohu/miniconda3/etc/profile.d/conda.sh && conda activate examples && cd /home/xiaohu/projects/examples && mkdir -p outputs && python scripts/run_experiments.py --config configs/full.yaml 2>&1 | tee outputs/full.log"'
+```
+
+By default the config limits PyTorch to 4 CPU threads via `torch_num_threads`,
+while training runs on the GPU configured by `device: cuda`.
+
+Run selected datasets or methods:
+
+```bash
+python scripts/run_experiments.py --config configs/full.yaml \
+  --datasets eight_gaussians pinwheel \
+  --methods ddpm flow
+```
+
+Control learning snapshots from the command line:
+
+```bash
+python scripts/run_experiments.py --config configs/full.yaml \
+  --datasets eight_gaussians \
+  --snapshot-every 250 \
+  --snapshot-n 2000
+```
+
+## Outputs
+
+Each run writes to `outputs/<run_name>/`:
+
+- `comparison_grid.png`: real samples plus generated samples for all methods
+- `ground_truth_grid.png`: target distributions only
+- `samples/*.png`: per-method scatter plots
+- `samples/*.npy`: generated sample arrays
+- `snapshots/<dataset>/<method>/step_*.png`: training snapshots
+- `animations/<dataset>_learning.gif`: side-by-side learning animation
+- `checkpoints/*.pt`: trained model checkpoints
+- `metrics.jsonl`: training losses and metadata
+
+Available distributions are:
+
+- `eight_gaussians`
+- `pinwheel`
+- `checkerboard`
+- `broken_rings`
+- `banana`
+- `funnel`
+- `sine_mixture`
+- `flower`
