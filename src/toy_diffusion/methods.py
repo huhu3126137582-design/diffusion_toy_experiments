@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -95,6 +96,45 @@ def _sample_time_indices(
     return torch.where(mask, low_noise, uniform)
 
 
+def _make_beta_schedule(config: dict, device: torch.device) -> torch.Tensor:
+    timesteps = int(config["timesteps"])
+    schedule = str(config.get("beta_schedule", "linear"))
+    if schedule == "linear":
+        betas = torch.linspace(
+            float(config["beta_start"]),
+            float(config["beta_end"]),
+            timesteps,
+            device=device,
+        )
+    elif schedule == "cosine":
+        s = float(config.get("cosine_s", 0.008))
+        steps = torch.arange(timesteps + 1, device=device, dtype=torch.float64)
+        alpha_bar = torch.cos(((steps / timesteps) + s) / (1.0 + s) * math.pi / 2.0) ** 2
+        alpha_bar = alpha_bar / alpha_bar[0]
+        betas = 1.0 - alpha_bar[1:] / alpha_bar[:-1]
+        betas = betas.clamp(max=float(config.get("max_beta", 0.999))).float()
+    else:
+        raise ValueError(f"Unknown beta_schedule {schedule!r}. Available: linear, cosine")
+    if torch.any(betas <= 0.0) or torch.any(betas >= 1.0):
+        raise ValueError("All betas must be in (0, 1).")
+    return betas
+
+
+def _make_vp_schedule(config: dict, device: torch.device) -> dict[str, torch.Tensor]:
+    betas = _make_beta_schedule(config, device)
+    alphas = 1.0 - betas
+    alpha_bars = torch.cumprod(alphas, dim=0)
+    alpha_bars_prev = torch.cat([torch.ones(1, device=device), alpha_bars[:-1]])
+    posterior_variance = betas * (1.0 - alpha_bars_prev) / (1.0 - alpha_bars).clamp_min(1e-12)
+    return {
+        "betas": betas,
+        "alphas": alphas,
+        "alpha_bars": alpha_bars,
+        "alpha_bars_prev": alpha_bars_prev,
+        "posterior_variance": posterior_variance.clamp_min(1e-20),
+    }
+
+
 def _sliced_ot_pair(x0: torch.Tensor, x1: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     direction = torch.randn(2, device=x0.device)
     direction = direction / direction.norm().clamp_min(1e-8)
@@ -111,19 +151,12 @@ class DDPM:
         self.train_config = train_config
         self.device = device
         self.model = make_model(train_config, device)
-        timesteps = int(config["timesteps"])
-        betas = torch.linspace(
-            float(config["beta_start"]),
-            float(config["beta_end"]),
-            timesteps,
-            device=device,
-        )
-        alphas = 1.0 - betas
-        alpha_bars = torch.cumprod(alphas, dim=0)
-        self.timesteps = timesteps
-        self.betas = betas
-        self.alphas = alphas
-        self.alpha_bars = alpha_bars
+        schedule = _make_vp_schedule(config, device)
+        self.timesteps = int(config["timesteps"])
+        self.betas = schedule["betas"]
+        self.alphas = schedule["alphas"]
+        self.alpha_bars = schedule["alpha_bars"]
+        self.posterior_variance = schedule["posterior_variance"]
         self.low_noise_fraction = float(config.get("low_noise_fraction", 0.0))
         self.low_noise_power = float(config.get("low_noise_power", 2.0))
         self.x0_loss_weight = float(config.get("x0_loss_weight", 0.0))
@@ -203,7 +236,7 @@ class DDPM:
             alpha_bar = self.alpha_bars[i]
             mean = (x - beta / torch.sqrt(1.0 - alpha_bar) * eps) / torch.sqrt(alpha)
             if i > 0:
-                x = mean + torch.sqrt(beta) * torch.randn_like(x)
+                x = mean + torch.sqrt(self.posterior_variance[i]) * torch.randn_like(x)
             else:
                 x = mean
         out = x.detach().cpu()
@@ -232,22 +265,20 @@ class ScoreVP:
         self.train_config = train_config
         self.device = device
         self.model = make_model(train_config, device)
-        timesteps = int(config["timesteps"])
-        betas = torch.linspace(
-            float(config["beta_start"]),
-            float(config["beta_end"]),
-            timesteps,
-            device=device,
-        )
-        alphas = 1.0 - betas
-        alpha_bars = torch.cumprod(alphas, dim=0)
-        self.timesteps = timesteps
-        self.betas = betas
-        self.alphas = alphas
-        self.alpha_bars = alpha_bars
+        schedule = _make_vp_schedule(config, device)
+        self.timesteps = int(config["timesteps"])
+        self.betas = schedule["betas"]
+        self.alphas = schedule["alphas"]
+        self.alpha_bars = schedule["alpha_bars"]
+        self.posterior_variance = schedule["posterior_variance"]
         self.low_noise_fraction = float(config.get("low_noise_fraction", 0.0))
         self.low_noise_power = float(config.get("low_noise_power", 2.0))
         self.x0_loss_weight = float(config.get("x0_loss_weight", 0.0))
+        self.sampler = str(config.get("sampler", "reverse_sde"))
+        if self.sampler not in {"reverse_sde", "probability_flow_ode", "ddpm_ancestral"}:
+            raise ValueError(
+                "score.sampler must be one of: reverse_sde, probability_flow_ode, ddpm_ancestral"
+            )
         self.ema_decay = float(config.get("ema_decay", train_config.ema_decay))
         self.ema_state = _make_ema_state(self.model) if self.ema_decay > 0.0 else None
 
@@ -322,14 +353,23 @@ class ScoreVP:
             t = torch.full((n,), (i + 0.5) / self.timesteps, device=self.device)
             score = self.model(x, t)
             beta = self.betas[i]
-            alpha = self.alphas[i]
-            alpha_bar = self.alpha_bars[i]
-            eps = -torch.sqrt(1.0 - alpha_bar) * score
-            mean = (x - beta / torch.sqrt(1.0 - alpha_bar) * eps) / torch.sqrt(alpha)
-            if i > 0:
-                x = mean + torch.sqrt(beta) * torch.randn_like(x)
+            if self.sampler == "ddpm_ancestral":
+                alpha = self.alphas[i]
+                alpha_bar = self.alpha_bars[i]
+                eps = -torch.sqrt(1.0 - alpha_bar) * score
+                mean = (x - beta / torch.sqrt(1.0 - alpha_bar) * eps) / torch.sqrt(alpha)
+                if i > 0:
+                    x = mean + torch.sqrt(self.posterior_variance[i]) * torch.randn_like(x)
+                else:
+                    x = mean
+            elif self.sampler == "probability_flow_ode":
+                x = x + 0.5 * beta * (x + score)
             else:
-                x = mean
+                drift = 0.5 * beta * x + beta * score
+                if i > 0:
+                    x = x + drift + torch.sqrt(beta) * torch.randn_like(x)
+                else:
+                    x = x + drift
         out = x.detach().cpu()
         if restore_state is not None:
             self.model.load_state_dict(restore_state)

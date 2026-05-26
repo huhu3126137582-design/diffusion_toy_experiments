@@ -10,6 +10,11 @@ on two-dimensional distributions:
 The default configs include a few convergence helpers for these 2D problems:
 Fourier features on `x`, EMA sampling, low-noise oversampling for DDPM/score,
 and sliced minibatch OT coupling for flow matching.
+The DDPM sampler uses the analytic posterior variance, while the score model
+learns the VP score field and samples with a reverse-time VP SDE by default
+(`score.sampler` can also be set to `probability_flow_ode` or `ddpm_ancestral`).
+The default VP noise schedule ends near a Gaussian prior, with terminal
+`alpha_bar` around `1e-3`.
 
 The default full config runs all available toy distributions on CUDA.
 
@@ -57,7 +62,13 @@ Override the random seed for replicated runs:
 ```bash
 python scripts/run_experiments.py --config configs/full.yaml \
   --seed 17 \
-  --out-dir outputs/full_seed17
+  --out-dir outputs/full_seed17_replicate
+```
+
+Run the missing seed-17 and seed-27 replicates in tmux with live tqdm progress:
+
+```bash
+tmux new -s toy-seeds-17-27 'bash -lc "source /home/xiaohu/miniconda3/etc/profile.d/conda.sh && conda activate examples && cd /home/xiaohu/projects/examples && python scripts/run_experiments.py --config configs/full.yaml --seed 17 --out-dir outputs/full_seed17_replicate && python scripts/run_experiments.py --config configs/full.yaml --seed 27 --out-dir outputs/full_seed27_replicate"'
 ```
 
 Control learning snapshots from the command line:
@@ -71,7 +82,8 @@ python scripts/run_experiments.py --config configs/full.yaml \
 
 ## Outputs
 
-Each run writes to `outputs/<run_name>/`:
+Each run writes to `outputs/<run_name>/`, or to the directory passed with
+`--out-dir`:
 
 - `comparison_grid.png`: real samples plus generated samples for all methods
 - `ground_truth_grid.png`: target distributions only
@@ -89,7 +101,7 @@ Evaluate one or more completed runs:
 
 ```bash
 python scripts/evaluate_results.py \
-  --runs outputs/full_seed7 outputs/full_seed17 outputs/full_seed27 \
+  --runs outputs/full_seed7_baseline outputs/full_seed17_replicate outputs/full_seed27_replicate \
   --out-dir reports/full_seed7_17_27
 ```
 
@@ -102,6 +114,8 @@ combination of these metrics; the report can replay this policy on stored snapsh
 
 The three-seed baseline evaluation report is available at
 [`reports/full_seed7_17_27/summary.md`](reports/full_seed7_17_27/summary.md).
+It is generated from `outputs/full_seed7_baseline`,
+`outputs/full_seed17_replicate`, and `outputs/full_seed27_replicate`.
 
 Available distributions are:
 

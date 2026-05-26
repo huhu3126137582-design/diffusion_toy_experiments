@@ -48,16 +48,19 @@ evaluation:
 
 ddpm:
   timesteps: 160
+  beta_schedule: linear
   beta_start: 0.0002
-  beta_end: 0.02
+  beta_end: 0.08
   low_noise_fraction: 0.5
   low_noise_power: 2.5
   x0_loss_weight: 0.05
 
 score:
   timesteps: 160
+  beta_schedule: linear
   beta_start: 0.0002
-  beta_end: 0.02
+  beta_end: 0.08
+  sampler: reverse_sde
   low_noise_fraction: 0.5
   low_noise_power: 2.5
   x0_loss_weight: 0.05
