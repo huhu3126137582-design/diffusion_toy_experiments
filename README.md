@@ -110,6 +110,17 @@ coverage with symmetric nearest-neighbor distance for local fidelity and outlier
 For future runs, best-checkpoint selection uses an equally weighted normalized
 combination of these metrics; the report can replay this policy on stored snapshots.
 
+Export samples from validation-selected best checkpoints:
+
+```bash
+python scripts/sample_checkpoints.py \
+  --runs outputs/full_seed7_baseline outputs/full_seed17_replicate outputs/full_seed27_replicate \
+  --checkpoint-kind best
+```
+
+This writes `best_samples/` inside each run, including per-method sample arrays,
+scatter plots, and a best-checkpoint `comparison_grid.png`.
+
 ## Results
 
 The three-seed baseline evaluation report is available at
