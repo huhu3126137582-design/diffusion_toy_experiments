@@ -75,7 +75,7 @@ def load_run(run_dir: Path) -> tuple[dict, list[str], list[str], int]:
 def write_csv(path: Path, rows: list[dict], fieldnames: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer = csv.DictWriter(f, fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -243,9 +243,64 @@ def evaluate_snapshots(
     return rows, best_rows
 
 
-def build_summary(final_rows: list[dict], best_rows: list[dict], runs: list[Path]) -> str:
+def evaluate_selected_checkpoints(snapshot_rows: list[dict], runs: list[Path]) -> list[dict]:
+    lookup = {
+        (row["run"], row["dataset"], row["method"], int(row["step"])): float(row["sliced_w1"])
+        for row in snapshot_rows
+    }
+    rows = []
+    for run_dir in runs:
+        manifest_path = run_dir / "best_checkpoints.json"
+        if not manifest_path.exists():
+            continue
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        config, _, _, seed = load_run(run_dir)
+        final_step = int(config["train"]["steps"])
+        for key, selection in manifest.items():
+            dataset, method = key.split("/")
+            selected_step = int(selection["step"])
+            candidates = {
+                step: value
+                for (run, item_dataset, item_method, step), value in lookup.items()
+                if run == run_dir.name and item_dataset == dataset and item_method == method
+            }
+            if selected_step not in candidates or final_step not in candidates:
+                continue
+            heldout_best_step = min(candidates, key=candidates.get)
+            selected_value = candidates[selected_step]
+            final_value = candidates[final_step]
+            heldout_best_value = candidates[heldout_best_step]
+            rows.append(
+                {
+                    "run": run_dir.name,
+                    "seed": seed,
+                    "dataset": dataset,
+                    "method": method,
+                    "selected_step": selected_step,
+                    "selected_sliced_w1": selected_value,
+                    "final_sliced_w1": final_value,
+                    "final_over_selected": final_value / selected_value,
+                    "heldout_best_step": heldout_best_step,
+                    "heldout_best_sliced_w1": heldout_best_value,
+                    "selected_matches_heldout_best": selected_step == heldout_best_step,
+                }
+            )
+    return rows
+
+
+def build_summary(
+    final_rows: list[dict],
+    best_rows: list[dict],
+    selected_rows: list[dict],
+    runs: list[Path],
+) -> str:
     methods = sorted({row["method"] for row in final_rows})
     aggregate_rows = aggregate_final_metrics(final_rows)
+    run_rows = []
+    for run_dir in runs:
+        meta = json.loads((run_dir / "run_config.json").read_text(encoding="utf-8"))
+        commit = meta.get("git_commit") or "not recorded (legacy run)"
+        run_rows.append([run_dir.name, str(meta["config"]["seed"]), commit])
     ranking_rows = []
     for row in aggregate_rows:
         ranking_rows.append(
@@ -261,6 +316,10 @@ def build_summary(final_rows: list[dict], best_rows: list[dict], runs: list[Path
         "# Toy Diffusion Benchmark Evaluation",
         "",
         "Runs evaluated: " + ", ".join(f"`{run.name}`" for run in runs) + ".",
+        "",
+        "## Runs",
+        "",
+        markdown_table(["run", "seed", "git commit"], run_rows),
         "",
         "Lower is better for all metrics. Ratios compare generated samples with the distance between",
         "two independent real draws from the target distribution.",
@@ -309,11 +368,28 @@ def build_summary(final_rows: list[dict], best_rows: list[dict], runs: list[Path
         lines.extend(
             [
                 "",
-                "## Snapshot Selection",
+                "## Retrospective Snapshot Analysis",
                 "",
                 f"`{len(improved)}` of `{len(best_rows)}` method/dataset runs finish more than 5% worse",
-                f"than their best stored snapshot by sliced-W1; the mean final/best ratio is `{mean_penalty:.2f}x`.",
-                "This supports selecting checkpoints from validation snapshots instead of always using the final step.",
+                f"than their best evaluated stored snapshot by sliced-W1; the mean final/best ratio is `{mean_penalty:.2f}x`.",
+            ]
+        )
+
+    if selected_rows:
+        improved = [row for row in selected_rows if float(row["final_over_selected"]) > 1.05]
+        worsened = [row for row in selected_rows if float(row["final_over_selected"]) < 0.95]
+        matched = [row for row in selected_rows if row["selected_matches_heldout_best"]]
+        mean_improvement = float(np.mean([float(row["final_over_selected"]) for row in selected_rows]))
+        lines.extend(
+            [
+                "",
+                "## Saved Best Checkpoints",
+                "",
+                f"For the `{len(selected_rows)}` new combinations with validation-selected checkpoints,",
+                f"the mean final/selected ratio on independent evaluation samples is `{mean_improvement:.2f}x`.",
+                f"The saved selection improves final output by more than 5% in `{len(improved)}` cases,",
+                f"worsens it by more than 5% in `{len(worsened)}` cases, and exactly matches the",
+                f"retrospective best step in `{len(matched)}` cases.",
             ]
         )
 
@@ -347,6 +423,7 @@ def main() -> None:
     )
     snapshot_rows: list[dict] = []
     best_rows: list[dict] = []
+    selected_rows: list[dict] = []
     if not args.no_snapshots:
         snapshot_rows, best_rows = evaluate_snapshots(
             args.runs,
@@ -355,6 +432,7 @@ def main() -> None:
             args.eval_seed,
             device,
         )
+        selected_rows = evaluate_selected_checkpoints(snapshot_rows, args.runs)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     write_csv(
@@ -407,7 +485,25 @@ def main() -> None:
                 "final_over_best",
             ],
         )
-    summary = build_summary(final_rows, best_rows, args.runs)
+        if selected_rows:
+            write_csv(
+                args.out_dir / "selected_checkpoints.csv",
+                selected_rows,
+                [
+                    "run",
+                    "seed",
+                    "dataset",
+                    "method",
+                    "selected_step",
+                    "selected_sliced_w1",
+                    "final_sliced_w1",
+                    "final_over_selected",
+                    "heldout_best_step",
+                    "heldout_best_sliced_w1",
+                    "selected_matches_heldout_best",
+                ],
+            )
+    summary = build_summary(final_rows, best_rows, selected_rows, args.runs)
     (args.out_dir / "summary.md").write_text(summary, encoding="utf-8")
     print(summary)
     print(f"wrote: {args.out_dir}")

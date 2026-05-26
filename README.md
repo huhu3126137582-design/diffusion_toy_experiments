@@ -96,6 +96,11 @@ python scripts/evaluate_results.py \
 The evaluation report combines sliced-Wasserstein distance for overall distribution
 coverage with symmetric nearest-neighbor distance for local fidelity and outliers.
 
+## Results
+
+The three-seed baseline evaluation report is available at
+[`reports/full_seed7_17_27/summary.md`](reports/full_seed7_17_27/summary.md).
+
 Available distributions are:
 
 - `eight_gaussians`
