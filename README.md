@@ -128,6 +128,29 @@ The three-seed baseline evaluation report is available at
 It is generated from `outputs/full_seed7_baseline`,
 `outputs/full_seed17_replicate`, and `outputs/full_seed27_replicate`.
 
+### Visual Results
+
+Best-checkpoint comparison grids:
+
+| seed 7 | seed 17 | seed 27 |
+| --- | --- | --- |
+| ![seed 7 best comparison](assets/results/full_seed7_baseline_best_comparison.png) | ![seed 17 best comparison](assets/results/full_seed17_replicate_best_comparison.png) | ![seed 27 best comparison](assets/results/full_seed27_replicate_best_comparison.png) |
+
+Final-checkpoint comparison grids:
+
+- [seed 7 final comparison](assets/results/full_seed7_baseline_final_comparison.png)
+- [seed 17 final comparison](assets/results/full_seed17_replicate_final_comparison.png)
+- [seed 27 final comparison](assets/results/full_seed27_replicate_final_comparison.png)
+
+Ground-truth grids:
+
+- [seed 7 ground truth](assets/results/full_seed7_baseline_ground_truth.png)
+- [seed 17 ground truth](assets/results/full_seed17_replicate_ground_truth.png)
+- [seed 27 ground truth](assets/results/full_seed27_replicate_ground_truth.png)
+
+Learning animations are stored under `assets/animations/<run>/`, with one GIF
+per toy distribution.
+
 Available distributions are:
 
 - `eight_gaussians`
