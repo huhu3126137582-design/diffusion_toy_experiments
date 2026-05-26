@@ -35,8 +35,14 @@ snapshots:
   enabled: true
   every: 1000
   n: 3000
+  save_checkpoints: true
   make_gif: true
   fps: 2
+
+evaluation:
+  seed: 20260526
+  directions: 256
+  reference_draws: 4
 
 ddpm:
   timesteps: 160

@@ -52,6 +52,14 @@ python scripts/run_experiments.py --config configs/full.yaml \
   --methods ddpm flow
 ```
 
+Override the random seed for replicated runs:
+
+```bash
+python scripts/run_experiments.py --config configs/full.yaml \
+  --seed 17 \
+  --out-dir outputs/full_seed17
+```
+
 Control learning snapshots from the command line:
 
 ```bash
@@ -70,9 +78,23 @@ Each run writes to `outputs/<run_name>/`:
 - `samples/*.png`: per-method scatter plots
 - `samples/*.npy`: generated sample arrays
 - `snapshots/<dataset>/<method>/step_*.png`: training snapshots
+- `checkpoints/snapshots/<dataset>/<method>/step_*.pt`: restorable snapshot checkpoints
+- `checkpoints/best/*.pt`: checkpoints selected by mean validation sliced-Wasserstein distance
 - `animations/<dataset>_learning.gif`: side-by-side learning animation
 - `checkpoints/*.pt`: trained model checkpoints
 - `metrics.jsonl`: training losses and metadata
+- `selection_metrics.jsonl`: snapshot selection metric values
+
+Evaluate one or more completed runs:
+
+```bash
+python scripts/evaluate_results.py \
+  --runs outputs/full_seed7 outputs/full_seed17 outputs/full_seed27 \
+  --out-dir reports/full_seed7_17_27
+```
+
+The evaluation report combines sliced-Wasserstein distance for overall distribution
+coverage with symmetric nearest-neighbor distance for local fidelity and outliers.
 
 Available distributions are:
 
