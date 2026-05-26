@@ -1,0 +1,10 @@
+# Core numerical and deep learning dependencies.
+# Install the PyTorch build that matches your CUDA/CPU environment:
+# https://pytorch.org/get-started/locally/
+torch>=2.0
+
+numpy>=2.0
+PyYAML>=6.0
+matplotlib>=3.8
+Pillow>=10.0
+tqdm>=4.66
