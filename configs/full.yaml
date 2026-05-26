@@ -43,6 +43,8 @@ evaluation:
   seed: 20260526
   directions: 256
   reference_draws: 4
+  selection_sw1_weight: 0.5
+  nn_subsample_n: 1024
 
 ddpm:
   timesteps: 160

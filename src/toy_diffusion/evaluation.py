@@ -45,3 +45,21 @@ def symmetric_nearest_neighbor_distance(
     sample_to_reference = mean_min_distance(sample_tensor, reference_tensor)
     reference_to_sample = mean_min_distance(reference_tensor, sample_tensor)
     return float(0.5 * (sample_to_reference + reference_to_sample))
+
+
+def balanced_normalized_score(
+    sliced_w1: float,
+    floor_sliced_w1: float,
+    nn_distance: float,
+    floor_nn_distance: float,
+    sliced_w1_weight: float,
+) -> float:
+    if not 0.0 <= sliced_w1_weight <= 1.0:
+        raise ValueError(f"sliced_w1_weight must be in [0, 1], got {sliced_w1_weight}")
+    if floor_sliced_w1 <= 0.0 or floor_nn_distance <= 0.0:
+        raise ValueError("Reference metric floors must be positive.")
+    nn_weight = 1.0 - sliced_w1_weight
+    return float(
+        sliced_w1_weight * sliced_w1 / floor_sliced_w1
+        + nn_weight * nn_distance / floor_nn_distance
+    )

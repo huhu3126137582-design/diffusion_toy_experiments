@@ -6,6 +6,7 @@ import random
 import shutil
 import subprocess
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import matplotlib
@@ -24,7 +25,12 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from toy_diffusion.distributions import get_distribution
-from toy_diffusion.evaluation import random_directions, sliced_wasserstein_1
+from toy_diffusion.evaluation import (
+    balanced_normalized_score,
+    random_directions,
+    sliced_wasserstein_1,
+    symmetric_nearest_neighbor_distance,
+)
 from toy_diffusion.methods import TrainConfig, build_method
 from toy_diffusion.plotting import (
     comparison_grid,
@@ -147,23 +153,61 @@ def main() -> None:
     dataset_specs = [get_distribution(name) for name in config["datasets"]]
     methods = list(config["methods"])
     evaluation_config = config.get("evaluation", {})
-    selection_directions = random_directions(
-        int(evaluation_config.get("directions", 256)),
-        int(evaluation_config.get("seed", 20260526)),
+    selection_sw1_weight = float(evaluation_config.get("selection_sw1_weight", 0.5))
+    if not 0.0 <= selection_sw1_weight <= 1.0:
+        raise ValueError("evaluation.selection_sw1_weight must be in [0, 1]")
+    selection_nn_n = min(
+        snapshot_n,
+        max(1, int(evaluation_config.get("nn_subsample_n", min(snapshot_n, 1024)))),
     )
-    selection_reference_draws = max(1, int(evaluation_config.get("reference_draws", 4)))
-    selection_targets = {
-        spec.name: [
-            isolated_target_samples(
-                spec,
-                snapshot_n,
-                device,
-                int(evaluation_config.get("seed", 20260526)) + 1000 * index + draw,
-            )
-            for draw in range(selection_reference_draws)
-        ]
-        for index, spec in enumerate(dataset_specs)
-    }
+    selection_directions = np.empty((0, 2), dtype=np.float32)
+    selection_targets: dict[str, list[np.ndarray]] = {}
+    selection_floors = {}
+    if snapshot_enabled:
+        selection_directions = random_directions(
+            int(evaluation_config.get("directions", 256)),
+            int(evaluation_config.get("seed", 20260526)),
+        )
+        selection_reference_draws = max(1, int(evaluation_config.get("reference_draws", 4)))
+        if selection_reference_draws < 2:
+            raise ValueError("evaluation.reference_draws must be at least 2 for normalized selection.")
+        selection_targets = {
+            spec.name: [
+                isolated_target_samples(
+                    spec,
+                    snapshot_n,
+                    device,
+                    int(evaluation_config.get("seed", 20260526)) + 1000 * index + draw,
+                )
+                for draw in range(selection_reference_draws)
+            ]
+            for index, spec in enumerate(dataset_specs)
+        }
+        for spec in dataset_specs:
+            targets = selection_targets[spec.name]
+            pairs = list(combinations(range(len(targets)), 2))
+            selection_floors[spec.name] = {
+                "sliced_w1": float(
+                    np.mean(
+                        [
+                            sliced_wasserstein_1(targets[left], targets[right], selection_directions)
+                            for left, right in pairs
+                        ]
+                    )
+                ),
+                "nn_distance": float(
+                    np.mean(
+                        [
+                            symmetric_nearest_neighbor_distance(
+                                targets[left][:selection_nn_n],
+                                targets[right][:selection_nn_n],
+                                device,
+                            )
+                            for left, right in pairs
+                        ]
+                    )
+                ),
+            }
     best_checkpoints: dict[str, dict] = {}
 
     print(f"device: {device}")
@@ -174,6 +218,10 @@ def main() -> None:
         print(
             f"snapshots: every {snapshot_every} steps, n={snapshot_n}, "
             f"gifs={snapshot_make_gif}, checkpoints={snapshot_save_checkpoints}"
+        )
+        print(
+            "selection: balanced normalized score "
+            f"(sliced-W1 weight={selection_sw1_weight:.2f}, nn_n={selection_nn_n})"
         )
 
     run_meta = {
@@ -200,7 +248,7 @@ def main() -> None:
             def save_snapshot(step: int, trained_method, *, spec=spec, method_name=method_name) -> None:
                 samples = trained_method.sample(snapshot_n).numpy()
                 snapshot_samples[(spec.name, method_name, step)] = samples
-                selection_score = float(
+                selection_sw1 = float(
                     np.mean(
                         [
                             sliced_wasserstein_1(samples, target, selection_directions)
@@ -208,14 +256,39 @@ def main() -> None:
                         ]
                     )
                 )
+                selection_nn = float(
+                    np.mean(
+                        [
+                            symmetric_nearest_neighbor_distance(
+                                samples[:selection_nn_n],
+                                target[:selection_nn_n],
+                                device,
+                            )
+                            for target in selection_targets[spec.name]
+                        ]
+                    )
+                )
+                floor = selection_floors[spec.name]
+                selection_score = balanced_normalized_score(
+                    selection_sw1,
+                    floor["sliced_w1"],
+                    selection_nn,
+                    floor["nn_distance"],
+                    selection_sw1_weight,
+                )
+                record = {
+                    "dataset": spec.name,
+                    "method": method_name,
+                    "step": step,
+                    "metric": "balanced_normalized",
+                    "value": selection_score,
+                    "sliced_w1": selection_sw1,
+                    "sliced_w1_over_floor": selection_sw1 / floor["sliced_w1"],
+                    "nn_distance": selection_nn,
+                    "nn_distance_over_floor": selection_nn / floor["nn_distance"],
+                    "sliced_w1_weight": selection_sw1_weight,
+                }
                 with selection_metrics_path.open("a", encoding="utf-8") as f:
-                    record = {
-                        "dataset": spec.name,
-                        "method": method_name,
-                        "step": step,
-                        "metric": "sliced_w1",
-                        "value": selection_score,
-                    }
                     f.write(json.dumps(record, sort_keys=True) + "\n")
                 snapshot_dir = out_dir / "snapshots" / spec.name / method_name
                 snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -229,7 +302,7 @@ def main() -> None:
                 )
                 payload = trained_method.checkpoint_payload(spec.name)
                 payload["step"] = step
-                payload["selection_metric"] = {"name": "sliced_w1", "value": selection_score}
+                payload["selection_metric"] = record
                 if snapshot_save_checkpoints:
                     checkpoint_dir = out_dir / "checkpoints" / "snapshots" / spec.name / method_name
                     checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -239,7 +312,7 @@ def main() -> None:
                     best_dir = out_dir / "checkpoints" / "best"
                     best_dir.mkdir(parents=True, exist_ok=True)
                     torch.save(payload, best_dir / f"{spec.name}_{method_name}.pt")
-                    best_checkpoints[key] = {"step": step, "metric": "sliced_w1", "value": selection_score}
+                    best_checkpoints[key] = record
 
             method.train(
                 spec.sampler,

@@ -79,7 +79,7 @@ Each run writes to `outputs/<run_name>/`:
 - `samples/*.npy`: generated sample arrays
 - `snapshots/<dataset>/<method>/step_*.png`: training snapshots
 - `checkpoints/snapshots/<dataset>/<method>/step_*.pt`: restorable snapshot checkpoints
-- `checkpoints/best/*.pt`: checkpoints selected by mean validation sliced-Wasserstein distance
+- `checkpoints/best/*.pt`: checkpoints selected by a normalized balance of distribution coverage and local fidelity
 - `animations/<dataset>_learning.gif`: side-by-side learning animation
 - `checkpoints/*.pt`: trained model checkpoints
 - `metrics.jsonl`: training losses and metadata
@@ -95,6 +95,8 @@ python scripts/evaluate_results.py \
 
 The evaluation report combines sliced-Wasserstein distance for overall distribution
 coverage with symmetric nearest-neighbor distance for local fidelity and outliers.
+For future runs, best-checkpoint selection uses an equally weighted normalized
+combination of these metrics; the report can replay this policy on stored snapshots.
 
 ## Results
 
